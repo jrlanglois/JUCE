@@ -47,7 +47,12 @@ namespace juce
 
     To compile this, you'll need to set the JUCE_USE_OPUS flag.
 
-    @see AudioFormat
+    Readers store Vorbis comment fields in AudioFormatReader::metadataValues using
+    the field names from the file, along with the legacy keys such as
+    OggVorbisAudioFormat::id3title. Writers write Vorbis comments from
+    AudioFormatWriterOptions::getMetadataValues().
+
+    @see AudioFormat, VorbisComment
 
     @tags{Audio}
 */

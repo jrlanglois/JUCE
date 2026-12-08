@@ -41,6 +41,13 @@ namespace juce
 /**
     Software-based MP3 decoding format (doesn't currently provide an encoder).
 
+    Readers store ID3v2 and ID3v1 tags in AudioFormatReader::metadataValues using
+    the frame IDs from the file, such as "TIT2", along with
+    the legacy keys such as OggVorbisAudioFormat::id3title. A user-defined text
+    frame (TXXX) is stored under its description. ID3v1 fields use the ID3Tags::v1 keys.
+
+    @see ID3Tags
+
     @tags{Audio}
 */
 class MP3AudioFormat  : public AudioFormat

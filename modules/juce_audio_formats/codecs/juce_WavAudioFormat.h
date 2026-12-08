@@ -39,7 +39,20 @@ namespace juce
 /**
     Reads and Writes WAV format audio files.
 
-    @see AudioFormat
+    Readers store the ID3v2 tag in an "id3 " chunk in AudioFormatReader::metadataValues
+    using the frame IDs from the file, such as "TIT2", along with
+    the legacy keys such as OggVorbisAudioFormat::id3title. A user-defined text
+    frame (TXXX) is stored under its description.
+
+    Writers write an "id3 " chunk for any ID3v2.3 or ID3v2.4 frame IDs and legacy
+    keys in the metadata. Obsolete date frames are converted to ID3v2.4 timestamps,
+    with explicit ID3v2.4 values taking precedence. Dates that cannot be converted
+    are retained as TXXX frames. Other keys are not written as TXXX frames, so that
+    they aren't duplicated from the format's own chunks.
+
+    Writer creation fails if the complete ID3 tag would exceed the reader's 16 MiB limit.
+
+    @see AudioFormat, ID3Tags
 
     @tags{Audio}
 */

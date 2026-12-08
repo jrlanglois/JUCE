@@ -77,22 +77,43 @@ public:
             args.add (String (cbrBitrate));
         }
 
-        addMetadataArg (metadata, "id3title",       "--tt");
-        addMetadataArg (metadata, "id3artist",      "--ta");
-        addMetadataArg (metadata, "id3album",       "--tl");
-        addMetadataArg (metadata, "id3comment",     "--tc");
-        addMetadataArg (metadata, "id3date",        "--ty");
-        addMetadataArg (metadata, "id3genre",       "--tg");
-        addMetadataArg (metadata, "id3trackNumber", "--tn");
+        args.addArray (getMetadataArgs (metadata));
     }
 
-    void addMetadataArg (const StringMap& metadata, const char* key, const char* lameFlag)
+    /** Returns the LAME arguments that write the ID3 frames selected from the metadata. */
+    static StringArray getMetadataArgs (const StringMap& metadata)
     {
-        if (auto it = metadata.find (key); it != metadata.end())
+        const std::pair<const char*, const char*> flags[] { { ID3Tags::v23::title,   "--tt" },
+                                                            { ID3Tags::v23::artist,  "--ta" },
+                                                            { ID3Tags::v23::album,   "--tl" },
+                                                            { ID3Tags::v23::comment, "--tc" },
+                                                            { ID3Tags::v23::genre,   "--tg" },
+                                                            { ID3Tags::v23::track,   "--tn" },
+                                                            { ID3Tags::v23::year,    "--ty" } };
+
+        const auto [frames, userDefined] = detail::ID3::getFramesToWrite (metadata, true);
+        StringArray result;
+
+        for (const auto& [id, value] : frames)
         {
-            args.add (lameFlag);
-            args.add (it->second);
+            const auto isYear = value.length() <= 4 && value.containsOnly ("0123456789");
+            String flag = id == ID3Tags::v24::recordingTime && isYear ? "--ty" : "--tv";
+
+            for (const auto& [frame, lameFlag] : flags)
+                if (id == frame)
+                    flag = lameFlag;
+
+            result.add (flag);
+            result.add (flag == "--tv" ? id + "=" + value : value);
         }
+
+        for (const auto& [description, value] : userDefined)
+        {
+            result.add ("--tv");
+            result.add (String (ID3Tags::v23::userDefinedText) + "=" + description + "=" + value);
+        }
+
+        return result;
     }
 
     ~Writer()

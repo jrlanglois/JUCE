@@ -44,6 +44,10 @@ namespace juce
 
     This should be able to understand formats such as mp3, m4a, etc.
 
+    Readers store the string entries of the file's info dictionary
+    (kAudioFilePropertyInfoDictionary), such as "title" and "artist", in
+    AudioFormatReader::metadataValues.
+
     @see AudioFormat
 
     @tags{Audio}

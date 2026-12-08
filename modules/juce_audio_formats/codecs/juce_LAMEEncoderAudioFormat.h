@@ -49,7 +49,11 @@ namespace juce
     piped into the original OutputStream that was used when first creating
     the writer.
 
-    @see AudioFormat
+    The writer passes ID3v2.3 and ID3v2.4 frame IDs, legacy keys such as
+    OggVorbisAudioFormat::id3title, and any other keys (as TXXX frames) from
+    AudioFormatWriterOptions::getMetadataValues() to LAME as ID3 tags.
+
+    @see AudioFormat, ID3Tags
 
     @tags{Audio}
 */

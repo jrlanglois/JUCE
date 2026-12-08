@@ -1,5 +1,38 @@
 # JUCE breaking changes
 
+# develop
+
+## Change
+
+Audio format readers now store every Vorbis comment and ID3 tag that they find
+in AudioFormatReader::metadataValues, using the field name or frame ID from the
+file, as well as the legacy keys such as OggVorbisAudioFormat::id3title. A
+field that appears more than once has its values joined with "; ". The FLAC,
+WAV, AIFF and LAME writers now write tags from the writer's metadata values.
+WAV and AIFF writers convert obsolete ID3 date frames to ID3v2.4 timestamps.
+Their writer creation fails if the complete ID3 tag exceeds 16 MiB. FLAC writer
+creation fails if the comments exceed the format's 24-bit block length, rather
+than silently dropping fields.
+
+**Possible Issues**
+
+Code that expects metadataValues to contain only the legacy keys, or that
+expects a repeated field to hold a single value, may behave differently. Files
+written with metadata that previously went unused will now contain those tags.
+
+**Workaround**
+
+Look up only the keys that are needed, and split joined values on "; " where
+required. Remove any metadata values that should not be written before creating
+a writer.
+
+**Rationale**
+
+The legacy keys only covered a few fields, and most formats discarded every
+other tag. The VorbisComment and ID3Tags namespaces now list the standard keys
+for each tag family.
+
+
 # Version 9.0.6
 
 ## Change

@@ -263,7 +263,8 @@ class AudioPlaybackDemo final : public Component,
                                #else
                                 private FileBrowserListener,
                                #endif
-                                private ChangeListener
+                                private ChangeListener,
+                                private TableListBoxModel
 {
 public:
     AudioPlaybackDemo()
@@ -277,6 +278,19 @@ public:
 
         addAndMakeVisible (followTransportButton);
         followTransportButton.onClick = [this] { updateFollowTransportState(); };
+
+        addAndMakeVisible (showMetadataButton);
+        showMetadataButton.onClick = [this]
+        {
+            metadataList.setVisible (showMetadataButton.getToggleState());
+            resized();
+        };
+
+        addChildComponent (metadataList);
+        metadataList.setTitle ("Metadata");
+        metadataList.getHeader().addColumn ("Key",   1, 150, 50, -1, TableHeaderComponent::notSortable);
+        metadataList.getHeader().addColumn ("Value", 2, 300, 50, -1, TableHeaderComponent::notSortable);
+        metadataList.getHeader().setStretchToFitActive (true);
 
        #if (JUCE_ANDROID || JUCE_IOS)
         addAndMakeVisible (chooseFileButton);
@@ -367,16 +381,30 @@ public:
         zoomLabel .setBounds (zoom.removeFromLeft (50));
         zoomSlider.setBounds (zoom);
 
-        followTransportButton.setBounds (controls.removeFromTop (25));
+        auto toggles = controls.removeFromTop (25);
+        followTransportButton.setBounds (toggles.removeFromLeft (toggles.getWidth() / 2));
+        showMetadataButton   .setBounds (toggles);
         startStopButton      .setBounds (controls);
 
         r.removeFromBottom (6);
 
        #if JUCE_ANDROID || JUCE_IOS
+        if (metadataList.isVisible())
+        {
+            metadataList.setBounds (r.removeFromTop (r.getHeight() / 2));
+            r.removeFromTop (6);
+        }
+
         thumbnail->setBounds (r);
        #else
         thumbnail->setBounds (r.removeFromBottom (140));
         r.removeFromBottom (6);
+
+        if (metadataList.isVisible())
+        {
+            metadataList.setBounds (r.removeFromRight (r.getWidth() / 2));
+            r.removeFromRight (6);
+        }
 
         fileTreeComp.setBounds (r);
        #endif
@@ -411,7 +439,40 @@ private:
     Label zoomLabel                     { {}, "zoom:" };
     Slider zoomSlider                   { Slider::LinearHorizontal, Slider::NoTextBox };
     ToggleButton followTransportButton  { "Follow Transport" };
+    ToggleButton showMetadataButton     { "Show Metadata" };
     TextButton startStopButton          { "Play/Stop" };
+
+    StringPairArray metadata;
+    TableListBox metadataList           { {}, this };
+
+    //==============================================================================
+    int getNumRows() override
+    {
+        return metadata.size();
+    }
+
+    void paintRowBackground (Graphics& g, int rowNumber, int, int, bool rowIsSelected) override
+    {
+        const auto base = metadataList.findColour (ListBox::backgroundColourId);
+
+        if (rowIsSelected)
+            g.fillAll (findColour (TextEditor::highlightColourId));
+        else if (rowNumber % 2 != 0)
+            g.fillAll (base.interpolatedWith (metadataList.findColour (ListBox::textColourId), 0.03f));
+    }
+
+    void paintCell (Graphics& g, int rowNumber, int columnId, int width, int height, bool) override
+    {
+        if (! isPositiveAndBelow (rowNumber, metadata.size()))
+            return;
+
+        const auto text = columnId == 1 ? metadata.getAllKeys()[rowNumber]
+                                        : metadata.getAllValues()[rowNumber];
+
+        g.setColour (metadataList.findColour (ListBox::textColourId));
+        g.setFont (FontOptions ((float) height * 0.7f));
+        g.drawText (text.replaceCharacters ("\r\n", "  "), 4, 0, width - 8, height, Justification::centredLeft, true);
+    }
 
     //==============================================================================
     void showAudioResource (URL resource)
@@ -435,6 +496,9 @@ private:
         transportSource.setSource (nullptr);
         currentAudioFileSource.reset();
 
+        metadata.clear();
+        metadataList.updateContent();
+
         const auto source = makeInputSource (audioURL);
 
         if (source == nullptr)
@@ -449,6 +513,10 @@ private:
 
         if (reader == nullptr)
             return false;
+
+        metadata = reader->metadataValues;
+        metadataList.updateContent();
+        metadataList.repaint();
 
         currentAudioFileSource = std::make_unique<AudioFormatReaderSource> (reader.release(), true);
 
@@ -528,7 +596,9 @@ private:
    #else
     void selectionChanged() override
     {
-        showAudioResource (URL (fileTreeComp.getSelectedFile()));
+        // Also called while the previous item is deselected, and for directories
+        if (const auto file = fileTreeComp.getSelectedFile(); file.existsAsFile())
+            showAudioResource (URL (file));
     }
 
     void fileClicked (const File&, const MouseEvent&) override          {}

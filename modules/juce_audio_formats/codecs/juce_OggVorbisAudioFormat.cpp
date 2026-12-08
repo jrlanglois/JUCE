@@ -106,15 +106,16 @@ public:
         {
             auto* info = ov_info (&ovFile, -1);
 
-            auto* comment = ov_comment (&ovFile, -1);
-            addMetadataItem (comment, "ENCODER",     OggVorbisAudioFormat::encoderName);
-            addMetadataItem (comment, "TITLE",       OggVorbisAudioFormat::id3title);
-            addMetadataItem (comment, "ARTIST",      OggVorbisAudioFormat::id3artist);
-            addMetadataItem (comment, "ALBUM",       OggVorbisAudioFormat::id3album);
-            addMetadataItem (comment, "COMMENT",     OggVorbisAudioFormat::id3comment);
-            addMetadataItem (comment, "DATE",        OggVorbisAudioFormat::id3date);
-            addMetadataItem (comment, "GENRE",       OggVorbisAudioFormat::id3genre);
-            addMetadataItem (comment, "TRACKNUMBER", OggVorbisAudioFormat::id3trackNumber);
+            if (auto* comment = ov_comment (&ovFile, -1))
+            {
+                detail::MetadataAccumulator fields;
+
+                for (int i = 0; i < comment->comments; ++i)
+                    detail::addVorbisComment (fields, comment->user_comments[i], (size_t) comment->comment_lengths[i]);
+
+                fields.copyTo (metadataValues);
+                detail::addVorbisCommentLegacyAliases (metadataValues);
+            }
 
             lengthInSamples = (uint32) ov_pcm_total (&ovFile, -1);
             numChannels = (unsigned int) info->channels;
@@ -128,12 +129,6 @@ public:
     ~OggReader() override
     {
         ov_clear (&ovFile);
-    }
-
-    void addMetadataItem (OggVorbisNamespace::vorbis_comment* comment, const char* name, const char* metadataName)
-    {
-        if (auto* value = vorbis_comment_query (comment, name, 0))
-            metadataValues.set (metadataName, value);
     }
 
     //==============================================================================
@@ -295,20 +290,8 @@ public:
     {
         vorbis_comment_init (&vc);
 
-        const auto metadata = options.getMetadataValues();
-
-        const std::pair<const char*, const char*> tags[] = { { OggVorbisAudioFormat::encoderName,    "ENCODER" },
-                                                             { OggVorbisAudioFormat::id3title,       "TITLE" },
-                                                             { OggVorbisAudioFormat::id3artist,      "ARTIST" },
-                                                             { OggVorbisAudioFormat::id3album,       "ALBUM" },
-                                                             { OggVorbisAudioFormat::id3comment,     "COMMENT" },
-                                                             { OggVorbisAudioFormat::id3date,        "DATE" },
-                                                             { OggVorbisAudioFormat::id3genre,       "GENRE" },
-                                                             { OggVorbisAudioFormat::id3trackNumber, "TRACKNUMBER" } };
-
-        for (const auto& [key, tag] : tags)
-            if (const auto it = metadata.find (key); it != metadata.end() && it->second.isNotEmpty())
-                vorbis_comment_add_tag (&vc, tag, it->second.toRawUTF8());
+        for (const auto& [name, value] : detail::getVorbisCommentsToWrite (options.getMetadataValues()))
+            vorbis_comment_add_tag (&vc, name.toRawUTF8(), value.toRawUTF8());
 
         vorbis_analysis_init (&vd, vi.get());
         vorbis_block_init (&vd, &vb);

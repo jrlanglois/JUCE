@@ -155,14 +155,13 @@ public:
 
             if (auto* tags = op_tags (opusFile.get(), -1))
             {
-                addMetadataItem (tags, "ENCODER",     OpusAudioFormat::encoderName);
-                addMetadataItem (tags, "TITLE",       OpusAudioFormat::id3title);
-                addMetadataItem (tags, "ARTIST",      OpusAudioFormat::id3artist);
-                addMetadataItem (tags, "ALBUM",       OpusAudioFormat::id3album);
-                addMetadataItem (tags, "COMMENT",     OpusAudioFormat::id3comment);
-                addMetadataItem (tags, "DATE",        OpusAudioFormat::id3date);
-                addMetadataItem (tags, "GENRE",       OpusAudioFormat::id3genre);
-                addMetadataItem (tags, "TRACKNUMBER", OpusAudioFormat::id3trackNumber);
+                detail::MetadataAccumulator fields;
+
+                for (int i = 0; i < tags->comments; ++i)
+                    detail::addVorbisComment (fields, tags->user_comments[i], (size_t) tags->comment_lengths[i]);
+
+                fields.copyTo (metadataValues);
+                detail::addVorbisCommentLegacyAliases (metadataValues);
             }
 
             for (int link = 0, numLinks = op_link_count (opusFile.get()); link < numLinks; ++link)
@@ -176,12 +175,6 @@ public:
     AudioChannelSet getChannelLayout() override
     {
         return AudioChannelSet::channelSetWithChannels (*getOpusChannels ((int) numChannels));
-    }
-
-    void addMetadataItem (const OpusTags* tags, const char* name, const char* metadataName)
-    {
-        if (auto* value = opus_tags_query (tags, name, 0))
-            metadataValues.set (metadataName, value);
     }
 
     //==============================================================================
@@ -318,20 +311,9 @@ public:
     static Encoder createEncoder (OutputStream& out, const AudioFormatWriterOptions& options)
     {
         const std::unique_ptr<OggOpusComments, FunctionPointerDestructor<ope_comments_destroy>> comments (ope_comments_create());
-        const auto metadata = options.getMetadataValues();
 
-        const std::pair<const char*, const char*> tags[] = { { OpusAudioFormat::encoderName,    "ENCODER" },
-                                                             { OpusAudioFormat::id3title,       "TITLE" },
-                                                             { OpusAudioFormat::id3artist,      "ARTIST" },
-                                                             { OpusAudioFormat::id3album,       "ALBUM" },
-                                                             { OpusAudioFormat::id3comment,     "COMMENT" },
-                                                             { OpusAudioFormat::id3date,        "DATE" },
-                                                             { OpusAudioFormat::id3genre,       "GENRE" },
-                                                             { OpusAudioFormat::id3trackNumber, "TRACKNUMBER" } };
-
-        for (const auto& [key, tag] : tags)
-            if (const auto it = metadata.find (key); it != metadata.end() && it->second.isNotEmpty())
-                ope_comments_add (comments.get(), tag, it->second.toRawUTF8());
+        for (const auto& [name, value] : detail::getVorbisCommentsToWrite (options.getMetadataValues()))
+            ope_comments_add (comments.get(), name.toRawUTF8(), value.toRawUTF8());
 
         const OpusEncCallbacks callbacks { &writeCallback, &closeCallback };
         const auto numChans = options.getNumChannels();

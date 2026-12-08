@@ -306,6 +306,60 @@ private:
         [[maybe_unused]] const auto result = CoInitialize (nullptr);
     }
 
+    /** Adds the file-level string and DWORD attributes, storing well-known ones under their ID3 frame IDs. */
+    void readAttributes (IWMHeaderInfo& headerInfo)
+    {
+        const std::pair<const wchar_t*, const char*> id3Frames[] { { L"Title",          ID3Tags::v23::title },
+                                                                   { L"Author",         ID3Tags::v23::artist },
+                                                                   { L"WM/AlbumTitle",  ID3Tags::v23::album },
+                                                                   { L"WM/Year",        ID3Tags::v24::recordingTime },
+                                                                   { L"WM/Genre",       ID3Tags::v23::genre },
+                                                                   { L"WM/TrackNumber", ID3Tags::v23::track },
+                                                                   { L"Description",    ID3Tags::v23::comment } };
+
+        WORD numAttributes = 0;
+
+        if (FAILED (headerInfo.GetAttributeCount (0, &numAttributes)))
+            return;
+
+        detail::MetadataAccumulator fields (metadataValues);
+
+        for (WORD i = 0; i < numAttributes; ++i)
+        {
+            WORD streamNum = 0, nameLength = 0, valueLength = 0;
+            WMT_ATTR_DATATYPE type {};
+
+            if (FAILED (headerInfo.GetAttributeByIndex (i, &streamNum, nullptr, &nameLength, &type, nullptr, &valueLength)))
+                continue;
+
+            HeapBlock<WCHAR> name ((size_t) nameLength + 1, true);
+            HeapBlock<BYTE> value ((size_t) valueLength + sizeof (WCHAR), true);
+
+            if (FAILED (headerInfo.GetAttributeByIndex (i, &streamNum, name, &nameLength, &type, value, &valueLength)))
+                continue;
+
+            String text;
+
+            if (type == WMT_TYPE_STRING)
+                text = String (reinterpret_cast<const wchar_t*> (value.get()));
+            else if (type == WMT_TYPE_DWORD && valueLength == sizeof (DWORD))
+                text = String ((uint32) readUnaligned<DWORD> (value.get()));
+            else
+                continue;
+
+            String key (name.get());
+
+            for (const auto& [attribute, frame] : id3Frames)
+                if (key == attribute)
+                    key = frame;
+
+            fields.add (key, text);
+        }
+
+        fields.copyTo (metadataValues);
+        detail::ID3::addLegacyAliases (metadataValues);
+    }
+
     void scanFileForDetails()
     {
         if (auto wmHeaderInfo = wmSyncReader.getInterface<IWMHeaderInfo>())
@@ -316,6 +370,8 @@ private:
             WMT_ATTR_DATATYPE wmAttrDataType;
             wmHeaderInfo->GetAttributeByName (&streamNum, L"Duration", &wmAttrDataType,
                                               (BYTE*) &lengthInHundredNanoseconds, &lengthOfLength);
+
+            readAttributes (*wmHeaderInfo);
 
             if (auto wmProfile = wmSyncReader.getInterface<IWMProfile>())
             {

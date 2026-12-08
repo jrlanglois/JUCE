@@ -2969,6 +2969,9 @@ public:
             sampleRate = stream.frame.getFrequency();
             numChannels = (unsigned int) stream.frame.numChannels;
             lengthInSamples = findLength (streamPos);
+
+            detail::ID3::readV1FromEndOfStream (stream.stream, metadataValues);
+            detail::ID3::addLegacyAliases (metadataValues);
         }
     }
 
@@ -3105,6 +3108,28 @@ private:
                                     | (((uint32) buffer[3]) << 14)
                                     | (((uint32) buffer[4]) << 7)
                                     |  ((uint32) buffer[5]);
+
+                std::vector<uint8> tag (detail::ID3::headerSize);
+
+                for (size_t i = 0; i < 4; ++i)
+                    tag[i] = (uint8) (firstWord >> (8 * i));
+
+                std::memcpy (tag.data() + 4, buffer, 6);
+
+                const auto remaining = stream.stream.getNumBytesRemaining();
+
+                if (detail::ID3::getV2TagSize (tag.data()) <= detail::ID3::maxTagSize
+                    && length <= detail::ID3::maxTagSize - detail::ID3::headerSize
+                    && (remaining < 0 || (int64) length <= remaining))
+                {
+                    tag.resize (detail::ID3::headerSize + length);
+
+                    if (stream.stream.read (tag.data() + detail::ID3::headerSize, (int) length) == (int) length)
+                        detail::ID3::parseV2 (tag.data(), tag.size(), metadataValues);
+
+                    stream.stream.setPosition (originalPosition + (int64) detail::ID3::headerSize + length);
+                    return;
+                }
 
                 stream.stream.skipNextBytes (length);
                 return;

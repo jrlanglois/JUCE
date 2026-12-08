@@ -411,6 +411,7 @@ public:
         using namespace AiffFileHelpers;
 
         std::map<String, String> metadataValuesMap;
+        StringPairArray id3Values;
 
         for (int i = 0; i != metadataValues.size(); ++i)
         {
@@ -589,6 +590,12 @@ public:
                             metadataValuesMap.emplace (AiffAudioFormat::appleTag,
                                                       AiffFileHelpers::CATEChunk::read (*input, length));
                         }
+                        else if (type == chunkName ("ID3 ") && length <= detail::ID3::maxTagSize)
+                        {
+                            MemoryBlock id3;
+                            input->readIntoMemoryBlock (id3, (ssize_t) length);
+                            detail::ID3::parseV2 (static_cast<const uint8*> (id3.getData()), id3.getSize(), id3Values);
+                        }
                         else if ((hasGotVer && hasGotData && hasGotType)
                                   || chunkEnd < input->getPosition()
                                   || input->isExhausted())
@@ -606,6 +613,12 @@ public:
             metadataValuesMap.emplace ("MetaDataSource", "AIFF");
 
         metadataValues.addMap (metadataValuesMap);
+
+        if (id3Values.size() > 0)
+        {
+            detail::ID3::addLegacyAliases (id3Values);
+            metadataValues.addArray (id3Values);
+        }
     }
 
     //==============================================================================
@@ -697,8 +710,9 @@ class AiffAudioFormatWriter final : public AudioFormatWriter
 public:
     AiffAudioFormatWriter (OutputStream* out, double rate,
                            unsigned int numChans, unsigned int bits,
-                           const StringPairArray& metadataValues)
-        : AudioFormatWriter (out, aiffFormatName, rate, numChans, bits)
+                           const StringPairArray& metadataValues, MemoryBlock id3)
+        : AudioFormatWriter (out, aiffFormatName, rate, numChans, bits),
+          id3Chunk (std::move (id3))
     {
         using namespace AiffFileHelpers;
 
@@ -714,6 +728,7 @@ public:
             InstChunk::create (instChunk, metadataValues);
         }
 
+        id3Chunk.setSize (id3Chunk.getSize() + (id3Chunk.getSize() & 1), true);
         headerPosition = out->getPosition();
         writeHeader();
     }
@@ -764,7 +779,7 @@ public:
     }
 
 private:
-    MemoryBlock tempBlock, markChunk, comtChunk, instChunk;
+    MemoryBlock tempBlock, markChunk, comtChunk, instChunk, id3Chunk;
     uint64 lengthInSamples = 0, bytesWritten = 0;
     int64 headerPosition = 0;
     bool writeFailed = false;
@@ -781,7 +796,8 @@ private:
 
         auto headerLen = (int) (54 + (markChunk.isEmpty() ? 0 : markChunk.getSize() + 8)
                                    + (comtChunk.isEmpty() ? 0 : comtChunk.getSize() + 8)
-                                   + (instChunk.isEmpty() ? 0 : instChunk.getSize() + 8));
+                                   + (instChunk.isEmpty() ? 0 : instChunk.getSize() + 8)
+                                   + (id3Chunk.isEmpty() ? 0 : id3Chunk.getSize() + 8));
         auto audioBytes = (int) (lengthInSamples * ((bitsPerSample * numChannels) / 8));
         audioBytes += (audioBytes & 1);
 
@@ -856,6 +872,13 @@ private:
             output->writeInt (chunkName ("INST"));
             output->writeIntBigEndian ((int) instChunk.getSize());
             *output << instChunk;
+        }
+
+        if (! id3Chunk.isEmpty())
+        {
+            output->writeInt (chunkName ("ID3 "));
+            output->writeIntBigEndian ((int) id3Chunk.getSize());
+            *output << id3Chunk;
         }
 
         output->writeInt (chunkName ("SSND"));
@@ -1071,6 +1094,13 @@ std::unique_ptr<AudioFormatWriter> AiffAudioFormat::createWriterFor (std::unique
     if (numChannels <= 0 || std::numeric_limits<uint16>::max() < numChannels)
         return nullptr;
 
+    // The ID3 writer receives the original map, omits unrelated AIFF keys, converts obsolete
+    // dates to v2.4, and rejects oversized tags. Native AIFF chunks still use StringPairArray.
+    auto id3 = detail::ID3::createV24Tag (options.getMetadataValues(), false);
+
+    if (! id3.has_value())
+        return nullptr;
+
     StringPairArray metadata;
     metadata.addUnorderedMap (options.getMetadataValues());
 
@@ -1078,7 +1108,8 @@ std::unique_ptr<AudioFormatWriter> AiffAudioFormat::createWriterFor (std::unique
                                                     options.getSampleRate(),
                                                     (unsigned int) numChannels,
                                                     (unsigned int) options.getBitsPerSample(),
-                                                    metadata);
+                                                    metadata,
+                                                    std::move (*id3));
 }
 
 } // namespace juce

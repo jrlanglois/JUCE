@@ -1219,6 +1219,7 @@ public:
         int cueRegionIndex = 0;
 
         StringMap dict;
+        StringPairArray id3Values;
 
         auto streamStartPos = input->getPosition();
         auto firstChunkType = input->readInt();
@@ -1497,6 +1498,12 @@ public:
                     {
                         AcidChunk (*input, length).addToMetadata (dict);
                     }
+                    else if ((chunkType == chunkName ("id3 ") || chunkType == chunkName ("ID3 ")) && length <= detail::ID3::maxTagSize)
+                    {
+                        MemoryBlock id3;
+                        input->readIntoMemoryBlock (id3, (ssize_t) length);
+                        detail::ID3::parseV2 (static_cast<const uint8*> (id3.getData()), id3.getSize(), id3Values);
+                    }
                     else if (chunkType == chunkName ("Trkn"))
                     {
                         MemoryBlock tracktion;
@@ -1519,6 +1526,12 @@ public:
         if (dict.size() > 0)            dict["MetaDataSource"]  = "WAV";
 
         metadataValues.addUnorderedMap (dict);
+
+        if (id3Values.size() > 0)
+        {
+            detail::ID3::addLegacyAliases (id3Values);
+            metadataValues.addArray (id3Values);
+        }
     }
 
     //==============================================================================
@@ -1647,8 +1660,9 @@ public:
     WavAudioFormatWriter (OutputStream* const out, const double rate,
                           const AudioChannelSet& channelLayoutToUse, const unsigned int bits,
                           const StringMap& metadataValues,
-                          AudioFormatWriterOptions::SampleFormat sampleFormat)
-        : AudioFormatWriter (out, wavFormatName, rate, channelLayoutToUse, bits)
+                          AudioFormatWriterOptions::SampleFormat sampleFormat, MemoryBlock id3)
+        : AudioFormatWriter (out, wavFormatName, rate, channelLayoutToUse, bits),
+          id3Chunk (std::move (id3))
     {
         using namespace WavFileHelpers;
         using SampleFormat = AudioFormatWriterOptions::SampleFormat;
@@ -1678,6 +1692,7 @@ public:
             trckChunk     = TracktionChunk::createFrom (metadataValues);
         }
 
+        id3Chunk.setSize (id3Chunk.getSize() + (id3Chunk.getSize() & 1), true);
         headerPosition = out->getPosition();
         writeHeader();
     }
@@ -1738,7 +1753,7 @@ public:
     }
 
 private:
-    MemoryBlock tempBlock, bwavChunk, ixmlChunk, axmlChunk, smplChunk, instChunk, cueChunk, listChunk, listInfoChunk, acidChunk, trckChunk;
+    MemoryBlock tempBlock, bwavChunk, ixmlChunk, axmlChunk, smplChunk, instChunk, cueChunk, listChunk, listInfoChunk, acidChunk, trckChunk, id3Chunk;
     uint64 lengthInSamples = 0, bytesWritten = 0;
     int64 headerPosition = 0;
     bool writeFailed = false;
@@ -1777,6 +1792,7 @@ private:
                                        + chunkSize (listInfoChunk)
                                        + chunkSize (acidChunk)
                                        + chunkSize (trckChunk)
+                                       + chunkSize (id3Chunk)
                                        + (8 + 28)); // (ds64 chunk)
 
         riffChunkSize += (riffChunkSize & 1);
@@ -1864,6 +1880,7 @@ private:
         writeChunk (listInfoChunk, chunkName ("LIST"));
         writeChunk (acidChunk,     chunkName ("acid"));
         writeChunk (trckChunk,     chunkName ("Trkn"));
+        writeChunk (id3Chunk,      chunkName ("id3 "));
 
         writeChunkHeader (chunkName ("data"), isRF64 ? -1 : (int) (lengthInSamples * bytesPerFrame));
     }
@@ -2102,12 +2119,25 @@ std::unique_ptr<AudioFormatWriter> WavAudioFormat::createWriterFor (std::unique_
     if (! isChannelLayoutSupported (layout))
         return nullptr;
 
+    // Shared LIST INFO/ID3 keys stay in LIST INFO. The ID3 writer omits unrelated WAV keys,
+    // converts obsolete dates to v2.4, and rejects oversized tags before stream ownership changes.
+    auto id3Values = options.getMetadataValues();
+
+    for (auto* type : WavFileHelpers::ListInfoChunk::types)
+        id3Values.erase (type);
+
+    auto id3 = detail::ID3::createV24Tag (id3Values, false);
+
+    if (! id3.has_value())
+        return nullptr;
+
     return std::make_unique<WavAudioFormatWriter> (std::exchange (streamToWriteTo, {}).release(),
                                                    options.getSampleRate(),
                                                    layout,
                                                    (unsigned int) options.getBitsPerSample(),
                                                    options.getMetadataValues(),
-                                                   options.getSampleFormat());
+                                                   options.getSampleFormat(),
+                                                   std::move (*id3));
 }
 
 namespace WavFileHelpers

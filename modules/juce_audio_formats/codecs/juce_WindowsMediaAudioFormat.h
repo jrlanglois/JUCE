@@ -41,6 +41,13 @@ namespace juce
 /**
     Audio format which uses the Windows Media codecs (Windows only).
 
+    Readers store the file's string and DWORD attributes in
+    AudioFormatReader::metadataValues. Title, Author, WM/AlbumTitle, WM/Year,
+    WM/Genre, WM/TrackNumber, and Description are stored under their ID3v2 frame
+    IDs, along with the legacy keys such as OggVorbisAudioFormat::id3title.
+
+    @see ID3Tags
+
     @tags{Audio}
 */
 class WindowsMediaAudioFormat  : public AudioFormat

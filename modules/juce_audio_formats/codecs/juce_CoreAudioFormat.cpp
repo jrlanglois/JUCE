@@ -372,6 +372,8 @@ public:
                                                   &audioFileID);
         if (status == noErr)
         {
+            addInfoDictionary();
+
             status = ExtAudioFileWrapAudioFileID (audioFileID, false, &audioFileRef);
 
             if (status == noErr)
@@ -564,6 +566,30 @@ private:
     static SInt64 getSizeCallback (void* inClientData)
     {
         return static_cast<CoreAudioReader*> (inClientData)->input->getTotalLength();
+    }
+
+    /** Adds the file's info dictionary strings, keeping any value already read from a CAF info chunk. */
+    void addInfoDictionary()
+    {
+        CFDictionaryRef info = nullptr;
+        UInt32 size = sizeof (info);
+
+        if (AudioFileGetProperty (audioFileID, kAudioFilePropertyInfoDictionary, &size, &info) != noErr || info == nullptr)
+            return;
+
+        CFDictionaryApplyFunction (info, [] (const void* key, const void* value, void* context)
+        {
+            if (CFGetTypeID (key) != CFStringGetTypeID() || CFGetTypeID (value) != CFStringGetTypeID())
+                return;
+
+            auto& metadata = *static_cast<StringPairArray*> (context);
+            const auto name = String::fromCFString (static_cast<CFStringRef> (key));
+
+            if (! metadata.containsKey (name))
+                metadata.set (name, String::fromCFString (static_cast<CFStringRef> (value)));
+        }, &metadataValues);
+
+        CFRelease (info);
     }
 
     static OSStatus readCallback (void* inClientData, SInt64 inPosition, UInt32 requestCount,

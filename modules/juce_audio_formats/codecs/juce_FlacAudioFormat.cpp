@@ -110,13 +110,17 @@ public:
 
     void useMetadata (const FLAC__StreamMetadata_VorbisComment& comments)
     {
+        // The metadata is read again after scanning for the length
+        if (std::exchange (hasReadComments, true))
+            return;
+
+        detail::MetadataAccumulator fields;
+
         for (const auto& entry : Span { comments.comments, comments.num_comments })
-        {
-            const auto text = String::fromUTF8 (reinterpret_cast<const char*> (entry.entry), (int) entry.length);
-            
-            if (const auto separator = text.indexOfChar ('='); separator > 0)
-                metadataValues.set (text.substring (0, separator), text.substring (separator + 1));
-        }
+            detail::addVorbisComment (fields, reinterpret_cast<const char*> (entry.entry), entry.length);
+
+        fields.copyTo (metadataValues);
+        detail::addVorbisCommentLegacyAliases (metadataValues);
     }
 
     bool readSamples (int* const* destSamples, int numDestChannels, int startOffsetInDestBuffer,
@@ -282,7 +286,7 @@ private:
     FLAC__StreamDecoder* decoder;
     AudioBuffer<float> reservoir;
     Range<int64> bufferedRange;
-    bool ok = false, scanningForLength = false;
+    bool ok = false, scanningForLength = false, hasReadComments = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FlacReader)
 };
@@ -292,7 +296,8 @@ private:
 class FlacWriter final : public AudioFormatWriter
 {
 public:
-    FlacWriter (OutputStream* out, double rate, uint32 numChans, uint32 bits, int qualityOptionIndex, uint32 blockSize = 0)
+    FlacWriter (OutputStream* out, double rate, uint32 numChans, uint32 bits, int qualityOptionIndex,
+                uint32 blockSize = 0, const std::unordered_map<String, String>& metadata = {})
         : AudioFormatWriter (out, flacFormatName, rate, numChans, bits),
           streamStartPos (output != nullptr ? jmax (output->getPosition(), 0ll) : 0ll)
     {
@@ -308,6 +313,9 @@ public:
         FLAC__stream_encoder_set_sample_rate (encoder, (unsigned int) sampleRate);
         FLAC__stream_encoder_set_blocksize (encoder, blockSize);
         FLAC__stream_encoder_set_do_escape_coding (encoder, true);
+
+        if (! setVorbisComments (metadata))
+            return;
 
         ok = FLAC__stream_encoder_init_stream (encoder,
                                                encodeWriteCallback, encodeSeekCallback,
@@ -444,8 +452,45 @@ public:
     bool ok = false;
 
 private:
+    /** Gives the encoder a VORBIS_COMMENT block, whose storage must outlive the encoder. */
+    bool setVorbisComments (const std::unordered_map<String, String>& metadata)
+    {
+        // libFLAC adds its vendor string to the 24-bit block length.
+        const auto maxBlockLength = (1u << 24) - 1 - std::strlen (FLAC__VENDOR_STRING);
+        size_t blockLength = 4 + 4;
+
+        for (const auto& [name, value] : detail::getVorbisCommentsToWrite (metadata))
+        {
+            const auto entrySize = std::strlen (name.toRawUTF8()) + 1 + std::strlen (value.toRawUTF8());
+
+            if (entrySize > maxBlockLength - 4 || blockLength > maxBlockLength - 4 - entrySize)
+                return false;
+
+            blockLength += 4 + entrySize;
+            commentStrings.push_back ((name + "=" + value).toStdString());
+        }
+
+        if (commentStrings.empty())
+            return true;
+
+        for (auto& entry : commentStrings)
+            commentEntries.push_back ({ (FLAC__uint32) entry.size(), reinterpret_cast<FLAC__byte*> (entry.data()) });
+
+        commentBlock.type = FLAC__METADATA_TYPE_VORBIS_COMMENT;
+        commentBlock.length = (uint32) blockLength;
+        commentBlock.data.vorbis_comment.num_comments = (FLAC__uint32) commentEntries.size();
+        commentBlock.data.vorbis_comment.comments = commentEntries.data();
+        metadataBlocks[0] = &commentBlock;
+
+        return FLAC__stream_encoder_set_metadata (encoder, metadataBlocks, 1);
+    }
+
     FLAC__StreamEncoder* encoder;
     int64 streamStartPos;
+    std::vector<std::string> commentStrings;
+    std::vector<FLAC__StreamMetadata_VorbisComment_Entry> commentEntries;
+    FLAC__StreamMetadata commentBlock {};
+    FLAC__StreamMetadata* metadataBlocks[1] {};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FlacWriter)
 };
@@ -489,15 +534,18 @@ std::unique_ptr<AudioFormatWriter> FlacAudioFormat::createWriterFor (std::unique
     if (streamToWriteTo == nullptr || ! getPossibleBitDepths().contains (options.getBitsPerSample()))
         return nullptr;
 
-    auto writer = std::make_unique<FlacWriter> (std::exchange (streamToWriteTo, {}).release(),
+    auto writer = std::make_unique<FlacWriter> (streamToWriteTo.get(),
                                                 options.getSampleRate(),
                                                 (uint32) options.getNumChannels(),
                                                 (uint32) options.getBitsPerSample(),
-                                                options.getQualityOptionIndex());
+                                                options.getQualityOptionIndex(),
+                                                0,
+                                                options.getMetadataValues());
 
     if (! writer->ok)
         return nullptr;
 
+    streamToWriteTo.release();
     return writer;
 }
 
@@ -515,6 +563,53 @@ struct FlacAudioFormatTests final : public UnitTest
 
     void runTest() override
     {
+        testCase ("Vorbis comments fit the 24-bit block limit or writer creation preserves the output stream", [&]
+        {
+            const auto title = String ("Keep this title");
+            const auto maxValueSize = (1u << 24) - 1 - std::strlen (FLAC__VENDOR_STRING)
+                                    - 8 - 4 - std::strlen ("AAAA=") - 4 - std::strlen ("TITLE=") - title.getNumBytesAsUTF8();
+            FlacAudioFormat format;
+
+            for (const int extraBytes : { 0, 1 })
+            {
+                MemoryBlock data;
+                std::unique_ptr<OutputStream> out = std::make_unique<MemoryOutputStream> (data, false);
+                const auto* original = out.get();
+                const auto value = String::repeatedString ("x", (int) maxValueSize + extraBytes);
+                auto writer = format.createWriterFor (out, AudioFormatWriterOptions{}.withSampleRate (44100)
+                                                                                     .withNumChannels (1)
+                                                                                     .withBitsPerSample (16)
+                                                                                     .withMetadataValues ({ { "AAAA", value }, { "TITLE", title } }));
+
+                if (extraBytes != 0)
+                {
+                    expect (writer == nullptr);
+                    expect (out.get() == original);
+                    expectEquals (out->getPosition(), (int64) 0);
+                    continue;
+                }
+
+                expect (writer != nullptr && out == nullptr);
+
+                if (writer == nullptr)
+                    continue;
+
+                AudioBuffer<float> silence (1, 16);
+                silence.clear();
+                expect (writer->writeFromAudioSampleBuffer (silence, 0, 16));
+                writer.reset();
+
+                const auto reader = rawToUniquePtr (format.createReaderFor (new MemoryInputStream (data, false), true));
+                expect (reader != nullptr);
+
+                if (reader != nullptr)
+                {
+                    expectEquals (reader->metadataValues["AAAA"].length(), (int) maxValueSize);
+                    expectEquals (reader->metadataValues["TITLE"], title);
+                }
+            }
+        });
+
         testCase ("Channels that the stream header declares but the frames lack are silent", [&]
         {
             expectChannelsMissingFromFramesAreSilent (0);
