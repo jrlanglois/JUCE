@@ -370,11 +370,20 @@ public:
         auto& content = *getViewedComponent();
         auto newX = content.getX();
         auto newY = content.getY();
-        auto newW = jmax (owner.minimumRowWidth, getMaximumVisibleWidth());
-        auto newH = owner.totalItems * owner.getRowHeight();
+        auto newW = jmax (owner.minimumRowWidth, owner.isVertical() ? getMaximumVisibleWidth()
+                                                                 : owner.totalItems * owner.getItemExtent());
+        auto newH = owner.isVertical() ? owner.totalItems * owner.getItemExtent()
+                                      : getMaximumVisibleHeight();
 
-        if (newY + newH < getMaximumVisibleHeight() && newH > getMaximumVisibleHeight())
-            newY = getMaximumVisibleHeight() - newH;
+        if (owner.isVertical())
+        {
+            if (newY + newH < getMaximumVisibleHeight() && newH > getMaximumVisibleHeight())
+                newY = getMaximumVisibleHeight() - newH;
+        }
+        else if (newX + newW < getMaximumVisibleWidth() && newW > getMaximumVisibleWidth())
+        {
+            newX = getMaximumVisibleWidth() - newW;
+        }
 
         content.setBounds (newX, newY, newW, newH);
 
@@ -385,15 +394,14 @@ public:
     void updateContents()
     {
         hasUpdated = true;
-        auto rowH = owner.getRowHeight();
+        auto rowH = owner.getItemExtent();
         auto& content = *getViewedComponent();
 
         if (rowH > 0)
         {
-            auto y = getViewPositionY();
-            auto w = content.getWidth();
+            auto y = getViewPositionAlongAxis();
 
-            const auto numNeeded = (size_t) (4 + getMaximumVisibleHeight() / rowH);
+            const auto numNeeded = (size_t) (4 + getMaximumVisibleSize() / rowH);
             rows.resize (jmin (numNeeded, rows.size()));
 
             while (numNeeded > rows.size())
@@ -404,7 +412,7 @@ public:
 
             firstIndex = y / rowH;
             firstWholeIndex = (y + rowH - 1) / rowH;
-            lastWholeIndex = (y + getMaximumVisibleHeight() - 1) / rowH;
+            lastWholeIndex = (y + getMaximumVisibleSize() - 1) / rowH;
 
             const auto startIndex = getIndexOfFirstVisibleRow();
             const auto lastIndex = startIndex + (int) rows.size();
@@ -413,7 +421,8 @@ public:
             {
                 if (auto* rowComp = getComponentForRowIfOnscreen (row))
                 {
-                    rowComp->setBounds (0, row * rowH, w, rowH);
+                    rowComp->setBounds (owner.isVertical() ? Rectangle<int> (0, row * rowH, content.getWidth(), rowH)
+                                                          : Rectangle<int> (row * rowH, 0, rowH, content.getHeight()));
                     rowComp->update (row, owner.isRowSelected (row));
                 }
                 else
@@ -438,7 +447,7 @@ public:
 
         if (row < firstWholeIndex && ! dontScroll)
         {
-            setViewPosition (getViewPositionX(), row * rowH);
+            setViewPositionAlongAxis (row * rowH);
         }
         else if (row >= lastWholeIndex && ! dontScroll)
         {
@@ -448,13 +457,11 @@ public:
                  && rowsOnScreen < totalRows - 1
                  && ! isMouseClick)
             {
-                setViewPosition (getViewPositionX(),
-                                 jlimit (0, jmax (0, totalRows - rowsOnScreen), row) * rowH);
+                setViewPositionAlongAxis (jlimit (0, jmax (0, totalRows - rowsOnScreen), row) * rowH);
             }
             else
             {
-                setViewPosition (getViewPositionX(),
-                                 jmax (0, (row  + 1) * rowH - getMaximumVisibleHeight()));
+                setViewPositionAlongAxis (jmax (0, (row + 1) * rowH - getMaximumVisibleSize()));
             }
         }
 
@@ -466,12 +473,11 @@ public:
     {
         if (row < firstWholeIndex)
         {
-            setViewPosition (getViewPositionX(), row * rowH);
+            setViewPositionAlongAxis (row * rowH);
         }
         else if (row >= lastWholeIndex)
         {
-            setViewPosition (getViewPositionX(),
-                             jmax (0, (row  + 1) * rowH - getMaximumVisibleHeight()));
+            setViewPositionAlongAxis (jmax (0, (row + 1) * rowH - getMaximumVisibleSize()));
         }
     }
 
@@ -499,6 +505,22 @@ public:
     }
 
 private:
+    int getViewPositionAlongAxis() const
+    {
+        return owner.isVertical() ? getViewPositionY() : getViewPositionX();
+    }
+
+    int getMaximumVisibleSize() const
+    {
+        return owner.isVertical() ? getMaximumVisibleHeight() : getMaximumVisibleWidth();
+    }
+
+    void setViewPositionAlongAxis (int position)
+    {
+        setViewPosition (owner.isVertical() ? Point<int> (getViewPositionX(), position)
+                                           : Point<int> (position, getViewPositionY()));
+    }
+
     std::unique_ptr<AccessibilityHandler> createAccessibilityHandler() override
     {
         return createIgnoredAccessibilityHandler (*this);
@@ -628,7 +650,8 @@ void ListBox::resized()
     viewport->setBoundsInset (BorderSize<int> (outlineThickness + (headerComponent != nullptr ? headerComponent->getHeight() : 0),
                                                outlineThickness, outlineThickness, outlineThickness));
 
-    viewport->setSingleStepSizes (20, getRowHeight());
+    viewport->setSingleStepSizes (isVertical() ? 20 : getItemExtent(),
+                                 isVertical() ? getItemExtent() : 20);
 
     viewport->updateVisibleArea (false);
 }
@@ -649,6 +672,9 @@ void ListBox::updateContent()
     checkModelPtrIsValid();
     hasDoneInitialUpdate = true;
     totalItems = (model != nullptr) ? model->getNumRows() : 0;
+
+    viewport->setSingleStepSizes (isVertical() ? 20 : getItemExtent(),
+                                 isVertical() ? getItemExtent() : 20);
 
     bool selectionChanged = false;
 
@@ -701,7 +727,7 @@ void ListBox::selectRowInternal (const int row,
             if (getHeight() == 0 || getWidth() == 0)
                 dontScroll = true;
 
-            viewport->selectRow (row, getRowHeight(), dontScroll,
+            viewport->selectRow (row, getItemExtent(), dontScroll,
                                  lastRowSelected, totalItems, isMouseClick);
 
             lastRowSelected = row;
@@ -848,11 +874,13 @@ int ListBox::getLastRowSelected() const
 //==============================================================================
 int ListBox::getRowContainingPosition (const int x, const int y) const noexcept
 {
-    if (isPositiveAndBelow (x, getWidth()))
+    if (isPositiveAndBelow (isVertical() ? x : y, isVertical() ? getWidth() : getHeight()))
     {
-        const int row = (viewport->getViewPositionY() + y - viewport->getY()) / rowHeight;
+        const auto position = isVertical() ? viewport->getViewPositionY() + y - viewport->getY()
+                                           : viewport->getViewPositionX() + x - viewport->getX();
+        const int row = position / getItemExtent();
 
-        if (isPositiveAndBelow (row, totalItems))
+        if (position >= 0 && isPositiveAndBelow (row, totalItems))
             return row;
     }
 
@@ -861,8 +889,12 @@ int ListBox::getRowContainingPosition (const int x, const int y) const noexcept
 
 int ListBox::getInsertionIndexForPosition (const int x, const int y) const noexcept
 {
-    if (isPositiveAndBelow (x, getWidth()))
-        return jlimit (0, totalItems, (viewport->getViewPositionY() + y + rowHeight / 2 - viewport->getY()) / rowHeight);
+    if (isPositiveAndBelow (isVertical() ? x : y, isVertical() ? getWidth() : getHeight()))
+    {
+        const auto position = isVertical() ? viewport->getViewPositionY() + y - viewport->getY()
+                                           : viewport->getViewPositionX() + x - viewport->getX();
+        return jlimit (0, totalItems, (position + getItemExtent() / 2) / getItemExtent());
+    }
 
     return -1;
 }
@@ -882,6 +914,17 @@ int ListBox::getRowNumberOfComponent (const Component* const rowComponent) const
 
 Rectangle<int> ListBox::getRowPosition (int rowNumber, bool relativeToComponentTopLeft) const noexcept
 {
+    if (! isVertical())
+    {
+        auto x = viewport->getX() + getItemExtent() * rowNumber;
+
+        if (relativeToComponentTopLeft)
+            x -= viewport->getViewPositionX();
+
+        return { x, viewport->getY(), getItemExtent(),
+                 viewport->getViewedComponent()->getHeight() };
+    }
+
     auto y = viewport->getY() + rowHeight * rowNumber;
 
     if (relativeToComponentTopLeft)
@@ -909,12 +952,13 @@ double ListBox::getVerticalPosition() const
 
 int ListBox::getVisibleRowWidth() const noexcept
 {
-    return viewport->getViewWidth();
+    return isVertical() ? viewport->getViewWidth()
+                        : jmin (getItemExtent(), viewport->getViewWidth());
 }
 
 void ListBox::scrollToEnsureRowIsOnscreen (const int row)
 {
-    viewport->scrollToEnsureRowIsOnscreen (row, getRowHeight());
+    viewport->scrollToEnsureRowIsOnscreen (row, getItemExtent());
 }
 
 //==============================================================================
@@ -922,20 +966,20 @@ bool ListBox::keyPressed (const KeyPress& key)
 {
     checkModelPtrIsValid();
 
-    const int numVisibleRows = viewport->getHeight() / getRowHeight();
+    const int numVisibleRows = (isVertical() ? viewport->getHeight() : viewport->getWidth()) / getItemExtent();
 
     const bool multiple = multipleSelection
                             && lastRowSelected >= 0
                             && key.getModifiers().isShiftDown();
 
-    if (key.isKeyCode (KeyPress::upKey))
+    if (key.isKeyCode (isVertical() ? KeyPress::upKey : KeyPress::leftKey))
     {
         if (multiple)
             selectRangeOfRows (lastRowSelected, lastRowSelected - 1);
         else
             selectRow (jmax (0, lastRowSelected - 1));
     }
-    else if (key.isKeyCode (KeyPress::downKey))
+    else if (key.isKeyCode (isVertical() ? KeyPress::downKey : KeyPress::rightKey))
     {
         if (multiple)
             selectRangeOfRows (lastRowSelected, lastRowSelected + 1);
@@ -996,9 +1040,9 @@ bool ListBox::keyPressed (const KeyPress& key)
 bool ListBox::keyStateChanged (const bool isKeyDown)
 {
     return isKeyDown
-            && (KeyPress::isKeyCurrentlyDown (KeyPress::upKey)
+            && (KeyPress::isKeyCurrentlyDown (isVertical() ? KeyPress::upKey : KeyPress::leftKey)
                 || KeyPress::isKeyCurrentlyDown (KeyPress::pageUpKey)
-                || KeyPress::isKeyCurrentlyDown (KeyPress::downKey)
+                || KeyPress::isKeyCurrentlyDown (isVertical() ? KeyPress::downKey : KeyPress::rightKey)
                 || KeyPress::isKeyCurrentlyDown (KeyPress::pageDownKey)
                 || KeyPress::isKeyCurrentlyDown (KeyPress::homeKey)
                 || KeyPress::isKeyCurrentlyDown (KeyPress::endKey)
@@ -1007,6 +1051,17 @@ bool ListBox::keyStateChanged (const bool isKeyDown)
 
 void ListBox::mouseWheelMove (const MouseEvent& e, const MouseWheelDetails& wheel)
 {
+    if (! isVertical() && getHorizontalScrollBar().isVisible())
+    {
+        auto horizontalWheel = wheel;
+
+        if (approximatelyEqual (horizontalWheel.deltaX, 0.0f))
+            horizontalWheel.deltaX = horizontalWheel.deltaY;
+
+        getHorizontalScrollBar().mouseWheelMove (e, horizontalWheel);
+        return;
+    }
+
     bool eventWasUsed = false;
 
     if (! approximatelyEqual (wheel.deltaX, 0.0f) && getHorizontalScrollBar().isVisible())
@@ -1036,14 +1091,27 @@ void ListBox::mouseUp (const MouseEvent& e)
 //==============================================================================
 void ListBox::setRowHeight (const int newHeight)
 {
-    rowHeight = jmax (1, newHeight);
-    viewport->setSingleStepSizes (20, rowHeight);
+    setItemExtent (newHeight);
+}
+
+void ListBox::setItemExtent (const int newSize)
+{
+    rowHeight = jmax (1, newSize);
+    updateContent();
+}
+
+void ListBox::setOrientation (Orientation newOrientation)
+{
+    if (std::exchange (orientation, newOrientation) == newOrientation)
+        return;
+
+    viewport->setViewPosition (0, 0);
     updateContent();
 }
 
 int ListBox::getNumRowsOnScreen() const noexcept
 {
-    return viewport->getMaximumVisibleHeight() / rowHeight;
+    return (isVertical() ? viewport->getMaximumVisibleHeight() : viewport->getMaximumVisibleWidth()) / getItemExtent();
 }
 
 void ListBox::setMinimumContentWidth (const int newMinimumWidth)
@@ -1097,7 +1165,7 @@ void ListBox::repaintRow (const int rowNumber) noexcept
 ScaledImage ListBox::createSnapshotOfRows (const SparseSet<int>& rows, int& imageX, int& imageY)
 {
     Rectangle<int> imageArea;
-    auto firstRow = getRowContainingPosition (0, viewport->getY());
+    auto firstRow = getRowContainingPosition (viewport->getX(), viewport->getY());
 
     for (int i = getNumRowsOnScreen() + 2; --i >= 0;)
     {
@@ -1259,5 +1327,184 @@ void ListBoxModel::listWasScrolled() {}
 var ListBoxModel::getDragSourceDescription (const SparseSet<int>&)      { return {}; }
 String ListBoxModel::getTooltipForRow (int)                             { return {}; }
 MouseCursor ListBoxModel::getMouseCursorForRow (int)                    { return MouseCursor::NormalCursor; }
+
+#if JUCE_UNIT_TESTS
+
+class ListBoxTests final : public UnitTest
+{
+public:
+    ListBoxTests() : UnitTest ("ListBox", UnitTestCategories::gui) {}
+
+    void runTest() override
+    {
+        ScopedJuceInitialiser_GUI libraryInitialiser;
+        const MessageManagerLock mml;
+
+        for (auto orientation : { ListBox::Orientation::vertical, ListBox::Orientation::horizontal })
+        {
+            const auto vertical = orientation == ListBox::Orientation::vertical;
+            const auto description = vertical ? String ("Vertical: ") : String ("Horizontal: ");
+            Model model;
+            ListBox list ("Test list", &model);
+            list.setOrientation (orientation);
+            list.setSize (240, 180);
+            list.setItemExtent (30);
+            auto& viewport = *list.getViewport();
+
+            beginTest (description + "Layout, hit-testing, and insertion positions");
+            auto row = list.getRowPosition (2, true);
+            expectEquals (vertical ? row.getY() : row.getX(), 60);
+            expectEquals (vertical ? row.getHeight() : row.getWidth(), 30);
+            expectEquals (vertical ? row.getWidth() : row.getHeight(),
+                          vertical ? viewport.getMaximumVisibleWidth() : viewport.getMaximumVisibleHeight());
+            expectEquals (list.getRowContainingPosition (row.getCentreX(), row.getCentreY()), 2);
+            expectEquals (list.getInsertionIndexForPosition (row.getX() + 1, row.getY() + 1), 2);
+            expectEquals (list.getInsertionIndexForPosition (row.getRight() - 1, row.getBottom() - 1), 3);
+            expectEquals (list.getNumRowsOnScreen(),
+                          (vertical ? viewport.getMaximumVisibleHeight() : viewport.getMaximumVisibleWidth()) / 30);
+            expectEquals (list.getVisibleRowWidth(), vertical ? viewport.getViewWidth() : 30);
+            expect (vertical ? list.getVerticalScrollBar().isVisible()
+                             : list.getHorizontalScrollBar().isVisible());
+            expect (! (vertical ? list.getHorizontalScrollBar().isVisible()
+                                : list.getVerticalScrollBar().isVisible()));
+
+            beginTest (description + "Selection scrolls and recycles custom components");
+            list.selectRow (75);
+            row = list.getRowPosition (75, true);
+            expect (viewport.getBounds().contains (row));
+            auto* custom = list.getComponentForRowNumber (75);
+            expect (custom != nullptr);
+
+            if (custom != nullptr)
+            {
+                expectEquals (custom->getName(), String ("75"));
+                expect (custom->getBounds() == row.withPosition (0, 0));
+            }
+
+            expect (list.getComponentForRowNumber (0) == nullptr);
+            expectEquals (list.getRowContainingPosition (row.getCentreX(), row.getCentreY()), 75);
+
+            list.scrollToEnsureRowIsOnscreen (5);
+            row = list.getRowPosition (5, true);
+            expect (viewport.getBounds().contains (row));
+            list.scrollToEnsureRowIsOnscreen (95);
+            expect (viewport.getBounds().contains (list.getRowPosition (95, true)));
+
+            beginTest (description + "Wheel scrolling follows the list axis");
+            viewport.setViewPosition (0, 0);
+            const MouseEvent event (Desktop::getInstance().getMainMouseSource(), {}, {},
+                                    0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                    &list, &list, {}, {}, {}, 0, false);
+            list.mouseWheelMove (event, { 0.0f, -0.5f, false, false, false });
+            expect ((vertical ? list.getVerticalScrollBar() : list.getHorizontalScrollBar()).getCurrentRangeStart() > 0.0);
+
+            beginTest (description + "Drag images include the selected item with an outline");
+            list.setOutlineThickness (2);
+            list.selectRow (55);
+            row = list.getRowPosition (55, true);
+            int imageX = 0, imageY = 0;
+            const auto snapshot = list.createSnapshotOfRows (list.getSelectedRows(), imageX, imageY);
+            expectEquals (imageX, row.getX());
+            expectEquals (imageY, row.getY());
+            expect (snapshot.getScaledBounds() == row.withPosition (0, 0).toDouble());
+            list.setOutlineThickness (0);
+
+            beginTest (description + "Resizing keeps recycled items sized to the viewport");
+            list.setSize (300, 220);
+            custom = list.getComponentForRowNumber (55);
+            expect (custom != nullptr);
+
+            if (custom != nullptr)
+                expect (custom->getBounds() == list.getRowPosition (55, true).withPosition (0, 0));
+
+            list.setSize (240, 180);
+
+            beginTest (description + "Keyboard navigation and extended selection");
+            list.selectRow (10);
+            expect (list.keyPressed (KeyPress (vertical ? KeyPress::downKey : KeyPress::rightKey)));
+            expectEquals (list.getSelectedRow(), 11);
+            expect (list.keyPressed (KeyPress (vertical ? KeyPress::upKey : KeyPress::leftKey)));
+            expectEquals (list.getSelectedRow(), 10);
+            expect (! list.keyPressed (KeyPress (vertical ? KeyPress::rightKey : KeyPress::downKey)));
+            list.setMultipleSelectionEnabled (true);
+            list.keyPressed (KeyPress (vertical ? KeyPress::downKey : KeyPress::rightKey,
+                                      ModifierKeys::shiftModifier, 0));
+            expectEquals (list.getNumSelectedRows(), 2);
+            const auto pageSize = (vertical ? viewport.getHeight() : viewport.getWidth()) / list.getItemExtent();
+            list.keyPressed (KeyPress (KeyPress::pageDownKey));
+            expectEquals (list.getSelectedRow(), 11 + pageSize);
+            list.keyPressed (KeyPress (KeyPress::homeKey));
+            expectEquals (list.getSelectedRow(), 0);
+            list.keyPressed (KeyPress (KeyPress::endKey));
+            expectEquals (list.getSelectedRow(), model.numRows - 1);
+
+            beginTest (description + "Orientation changes preserve selection and reset scrolling");
+            list.setOrientation (vertical ? ListBox::Orientation::horizontal : ListBox::Orientation::vertical);
+            expectEquals (list.getSelectedRow(), model.numRows - 1);
+            expect (viewport.getViewPosition() == Point<int>());
+            row = list.getRowPosition (2, true);
+            expectEquals (vertical ? row.getX() : row.getY(), 60);
+            expectEquals (vertical ? row.getWidth() : row.getHeight(), 30);
+            list.selectRow (1);
+            expect (viewport.getBounds().contains (list.getRowPosition (1, true)));
+
+            beginTest (description + "Short and empty lists do not retain stale scrolling");
+            model.numRows = 2;
+            list.updateContent();
+            expect (! list.getVerticalScrollBar().isVisible());
+            expect (! list.getHorizontalScrollBar().isVisible());
+            row = list.getRowPosition (2, true);
+            expectEquals (list.getRowContainingPosition (row.getCentreX(), row.getCentreY()), -1);
+            expectEquals (list.getInsertionIndexForPosition (row.getCentreX(), row.getCentreY()), 2);
+            model.numRows = 0;
+            list.updateContent();
+            expectEquals (list.getNumSelectedRows(), 0);
+            expectEquals (list.getRowContainingPosition (0, 0), -1);
+        }
+
+        beginTest ("Default vertical layout retains minimum width, headers, and vertical positioning");
+        struct DefaultModel final : public ListBoxModel
+        {
+            int getNumRows() override { return 100; }
+            void paintListBoxItem (int, Graphics&, int, int, bool) override {}
+        } model;
+
+        ListBox list ("Default list", &model);
+        list.setSize (240, 180);
+        list.setItemExtent (30);
+        list.setOutlineThickness (2);
+        auto header = std::make_unique<Component>();
+        header->setSize (100, 25);
+        list.setHeaderComponent (std::move (header));
+        list.setMinimumContentWidth (400);
+        expect (list.getRowPosition (1, true) == Rectangle<int> (2, 57, 400, 30));
+        list.setVerticalPosition (1.0);
+        expectWithinAbsoluteError (list.getVerticalPosition(), 1.0, 0.001);
+        list.setVerticalPosition (0.0);
+        expectWithinAbsoluteError (list.getVerticalPosition(), 0.0, 0.001);
+        list.setItemExtent (0);
+        expectEquals (list.getItemExtent(), 1);
+    }
+
+private:
+    struct Model final : public ListBoxModel
+    {
+        int getNumRows() override { return numRows; }
+        void paintListBoxItem (int, Graphics&, int, int, bool) override {}
+
+        Component* refreshComponentForRow (int row, bool, Component* existing) override
+        {
+            auto* component = existing != nullptr ? existing : new Component();
+            component->setName (String (row));
+            return component;
+        }
+
+        int numRows = 100;
+    };
+};
+
+static ListBoxTests listBoxTests;
+
+#endif
 
 } // namespace juce

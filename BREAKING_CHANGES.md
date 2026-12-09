@@ -4,6 +4,28 @@
 
 ## Change
 
+ListBox::setRowHeight() has been deprecated in favour of ListBox::setItemExtent().
+ListBox::setOrientation() can now select a horizontal layout.
+
+**Possible Issues**
+
+Calls to setRowHeight() now produce deprecation warnings. Existing lists remain
+vertical by default, and the deprecated method retains its previous behaviour.
+
+**Workaround**
+
+Replace setRowHeight() with setItemExtent(). The extent is the item height in
+vertical lists and the item width in horizontal lists. getItemExtent() is the
+orientation-neutral alternative to getRowHeight(), which remains available.
+
+**Rationale**
+
+An axis-neutral size allows ListBox to support both vertical and horizontal
+layouts without separate width and height settings.
+
+
+## Change
+
 AudioFormatReader::readSamples() has been deprecated and is no longer pure
 virtual. Subclasses should override the new AudioFormatReader::readSampleData()
 instead, which receives a ChannelsSlice that takes care of converting the

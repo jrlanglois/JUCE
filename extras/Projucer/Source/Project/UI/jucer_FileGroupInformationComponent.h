@@ -51,7 +51,7 @@ public:
         list.setColour (ListBox::backgroundColourId, Colours::transparentBlack);
         addAndMakeVisible (list);
         list.updateContent();
-        list.setRowHeight (30);
+        list.setItemExtent (30);
         item.state.addListener (this);
         lookAndFeelChanged();
 

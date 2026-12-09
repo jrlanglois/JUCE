@@ -1247,7 +1247,7 @@ void GraphDocumentComponent::init()
         pluginListBoxModel.reset (new PluginListBoxModel (pluginListBox, pluginList));
 
         pluginListBox.setModel (pluginListBoxModel.get());
-        pluginListBox.setRowHeight (40);
+        pluginListBox.setItemExtent (40);
 
         pluginListSidePanel.setContent (&pluginListBox, false);
 

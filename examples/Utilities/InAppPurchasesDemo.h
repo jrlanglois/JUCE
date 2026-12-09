@@ -515,11 +515,11 @@ public:
         phraseListBox.setModel (phraseModel.get());
         voiceListBox .setModel (voiceModel.get());
 
-        phraseListBox.setRowHeight (33);
+        phraseListBox.setItemExtent (33);
         phraseListBox.selectRow (0);
         phraseListBox.updateContent();
 
-        voiceListBox.setRowHeight (66);
+        voiceListBox.setItemExtent (66);
         voiceListBox.selectRow (0);
         voiceListBox.updateContent();
 

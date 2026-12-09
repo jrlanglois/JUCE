@@ -53,7 +53,7 @@ public:
         list.setColour (ListBox::backgroundColourId, Colours::transparentBlack);
         addAndMakeVisible (list);
         list.updateContent();
-        list.setRowHeight (30);
+        list.setItemExtent (30);
         list.setMultipleSelectionEnabled (true);
 
         addAndMakeVisible (header);

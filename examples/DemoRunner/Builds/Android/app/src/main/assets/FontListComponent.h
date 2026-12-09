@@ -34,7 +34,7 @@ public:
     FontListComponent()
     {
         listBox.setTitle ("Fonts");
-        listBox.setRowHeight (20);
+        listBox.setItemExtent (20);
         listBox.setColour (ListBox::textColourId, Colours::black);
         listBox.setColour (ListBox::backgroundColourId, Colours::white);
         listBox.setModel (this);

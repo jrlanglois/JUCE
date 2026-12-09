@@ -456,7 +456,7 @@ PluginListComponent::PluginListComponent (AudioPluginFormatManager& manager, Kno
     header.addColumn (TRANS ("Description"),  TableModel::descCol,         300, 100, 500, TableHeaderComponent::notSortable);
 
     table.setHeaderHeight (22);
-    table.setRowHeight (20);
+    table.setItemExtent (20);
     table.setModel (tableModel.get());
     table.setMultipleSelectionEnabled (true);
     addAndMakeVisible (table);

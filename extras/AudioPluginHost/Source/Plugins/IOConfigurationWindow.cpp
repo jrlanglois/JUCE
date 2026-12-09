@@ -72,7 +72,7 @@ struct NumberedBoxes final : public TableListBox,
             tableHeader.addColumn (String (i + 1), i + 1, 40);
 
         setHeaderHeight (0);
-        setRowHeight (40);
+        setItemExtent (40);
         getHorizontalScrollBar().setAutoHide (false);
     }
 

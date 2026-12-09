@@ -215,7 +215,7 @@ public:
     AndroidBluetoothMidiDevicesListBox()
         : timerPeriodInMs (1000)
     {
-        setRowHeight (40);
+        setItemExtent (40);
         setModel (this);
         setOutlineThickness (1);
         startTimer (timerPeriodInMs);

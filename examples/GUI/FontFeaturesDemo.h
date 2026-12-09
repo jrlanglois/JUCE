@@ -398,7 +398,7 @@ public:
     FeaturesListComponent()
     {
         featureList.setTitle ("Fonts");
-        featureList.setRowHeight (40);
+        featureList.setItemExtent (40);
 
         addAndMakeVisible (featureList);
     }

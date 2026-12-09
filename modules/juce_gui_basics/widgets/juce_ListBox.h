@@ -188,11 +188,16 @@ private:
 
 //==============================================================================
 /**
-    A list of items that can be scrolled vertically.
+    A list of items that can be scrolled vertically or horizontally.
 
     To create a list, you'll need to create a subclass of ListBoxModel. This can
     either paint each row of the list and respond to events via callbacks, or for
     more specialised tasks, it can supply a custom component to fill each row.
+
+    Throughout ListBox and ListBoxModel, a "row" is simply an item's index in
+    the list. Use setOrientation() to choose whether the items are stacked
+    vertically or laid out horizontally, and setItemExtent() to set each item's
+    size along that axis. In a horizontal list, row 0 is the leftmost item.
 
     @see ComboBox, TableListBox
 
@@ -482,14 +487,50 @@ public:
     int getVisibleRowWidth() const noexcept;
 
     //==============================================================================
-    /** Sets the height of each row in the list.
-        The default height is 22 pixels.
-        @see getRowHeight
+    /** The direction in which a ListBox arranges its items. */
+    enum class Orientation
+    {
+        vertical,
+        horizontal
+    };
+
+    /** Sets the direction in which the list's items are arranged.
+
+        The default is vertical. Selection is preserved, and when the orientation
+        changes the scroll position is reset to the start of the list.
+        @see getOrientation, setItemExtent
     */
+    void setOrientation (Orientation newOrientation);
+
+    /** Returns the direction in which the list's items are arranged.
+        @see setOrientation
+    */
+    Orientation getOrientation() const noexcept         { return orientation; }
+
+    //==============================================================================
+    /** Sets the size of each item along the list's scrolling axis.
+
+        This is the item height in a vertical list and the item width in a
+        horizontal list. Items fill the available space on the other axis.
+        The default is 22 pixels, and values below 1 are clamped to 1.
+        @see getItemExtent, setOrientation
+    */
+    void setItemExtent (int newSize);
+
+    /** Returns the item size along the list's scrolling axis.
+        @see setItemExtent
+    */
+    int getItemExtent() const noexcept                     { return rowHeight; }
+
+    /** Sets the item size.
+        @deprecated Use setItemExtent() instead.
+    */
+    [[deprecated ("Use setItemExtent instead.")]]
     void setRowHeight (int newHeight);
 
-    /** Returns the height of a row in the list.
-        @see setRowHeight
+    /** Returns the item size along the list's scrolling axis.
+        Prefer getItemExtent() in code that supports either orientation.
+        @see getItemExtent
     */
     int getRowHeight() const noexcept                   { return rowHeight; }
 
@@ -552,6 +593,9 @@ public:
 
         The default value for this is 0, which means that the rows will always
         be the same width as the list.
+
+        In a horizontal list, this sets the minimum width of the whole content,
+        not of an individual item. Use setItemExtent() to set the item width.
     */
     void setMinimumContentWidth (int newMinimumWidth);
 
@@ -639,6 +683,7 @@ private:
     int outlineThickness = 0;
     int lastRowSelected = -1;
     bool multipleSelection = false, alwaysFlipSelection = false, hasDoneInitialUpdate = false, selectOnMouseDown = true;
+    Orientation orientation = Orientation::vertical;
 
    #if ! JUCE_DISABLE_ASSERTIONS
     std::weak_ptr<ListBoxModel::Empty> weakModelPtr;
@@ -646,6 +691,7 @@ private:
 
     void assignModelPtr (ListBoxModel*);
     void checkModelPtrIsValid() const;
+    bool isVertical() const noexcept { return orientation == Orientation::vertical; }
     bool hasAccessibleHeaderComponent() const;
     void selectRowInternal (int rowNumber, bool dontScrollToShowThisRow,
                             bool deselectOthersFirst, bool isMouseClick);

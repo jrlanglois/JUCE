@@ -299,7 +299,7 @@ void BurgerMenuComponent::handleCommandMessage (int commandID)
 
 void BurgerMenuComponent::lookAndFeelChanged()
 {
-    listBox.setRowHeight (roundToInt (getLookAndFeel().getPopupMenuFont().getHeight() * 2.0f));
+    listBox.setItemExtent (roundToInt (getLookAndFeel().getPopupMenuFont().getHeight() * 2.0f));
 }
 
 //==============================================================================

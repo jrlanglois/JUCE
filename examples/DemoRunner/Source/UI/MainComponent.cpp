@@ -139,7 +139,7 @@ public:
     {
         addAndMakeVisible (demos);
         demos.setModel (this);
-        demos.setRowHeight (40);
+        demos.setItemExtent (40);
 
         if (JUCEDemos::getCategories().empty())
         {
