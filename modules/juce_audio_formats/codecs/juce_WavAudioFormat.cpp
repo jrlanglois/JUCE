@@ -1296,7 +1296,7 @@ public:
                     }
                     else
                     {
-                        bytesPerFrame = (int) (numChannels * bitsPerSample / 8);
+                        bytesPerFrame = (int) (numChannels * ((bitsPerSample + 7) / 8));
                     }
 
                     if (format == 3)
@@ -1556,7 +1556,8 @@ public:
     static void copySampleData (unsigned int numBitsPerSample, bool floatingPointData, ChannelsSlice& dest,
                                 const void* sourceData, int numberOfChannels, int numSamples) noexcept
     {
-        switch (numBitsPerSample)
+        // PCM samples are left-aligned in the smallest whole-byte container.
+        switch ((numBitsPerSample + 7) / 8 * 8)
         {
             case 8:     dest.writeInterleavedSamplesFrom<AudioData::UInt8, AudioData::LittleEndian> (sourceData, numberOfChannels, numSamples); break;
             case 16:    dest.writeInterleavedSamplesFrom<AudioData::Int16, AudioData::LittleEndian> (sourceData, numberOfChannels, numSamples); break;
@@ -1586,7 +1587,7 @@ public:
 
         using Dest = std::conditional_t<std::is_same_v<FloatType, float>, AudioData::Float32, AudioData::Float64>;
 
-        switch (numBitsPerSample)
+        switch ((numBitsPerSample + 7) / 8 * 8)
         {
             case 8:     ReadHelper<Dest, AudioData::UInt8, AudioData::LittleEndian>::read (destSamples, startOffsetInDestBuffer, numDestChannels, sourceData, numberOfChannels, numSamples); break;
             case 16:    ReadHelper<Dest, AudioData::Int16, AudioData::LittleEndian>::read (destSamples, startOffsetInDestBuffer, numDestChannels, sourceData, numberOfChannels, numSamples); break;
@@ -1641,12 +1642,11 @@ public:
 
     bool hasValidFormat() const
     {
-        const auto hasSupportedBitDepth = bitsPerSample == 8 || bitsPerSample == 16
-                                       || bitsPerSample == 24 || bitsPerSample == 32
-                                       || (bitsPerSample == 64 && usesFloatingPointData);
+        const auto hasSupportedBitDepth = usesFloatingPointData ? bitsPerSample == 32 || bitsPerSample == 64
+                                                               : bitsPerSample >= 1 && bitsPerSample <= 32;
 
         return sampleRate > 0 && numChannels > 0 && hasSupportedBitDepth
-            && bytesPerFrame == (int) (numChannels * bitsPerSample / 8);
+            && bytesPerFrame == (int) (numChannels * ((bitsPerSample + 7) / 8));
     }
 
     int64 bwavChunkStart = 0, bwavSize = 0;
@@ -2005,7 +2005,7 @@ public:
             return;
         }
 
-        switch (bitsPerSample)
+        switch ((bitsPerSample + 7) / 8 * 8)
         {
             case 8:     scanMinAndMax<AudioData::UInt8> (startSampleInFile, numSamples, results, numChannelsToRead); break;
             case 16:    scanMinAndMax<AudioData::Int16> (startSampleInFile, numSamples, results, numChannelsToRead); break;
@@ -2742,7 +2742,7 @@ struct WaveAudioFormatTests final : public UnitTest
         {
             beginTest ("Files declaring an unsupported bit depth are rejected");
 
-            const auto wav = createPcmWav (1, 12, 8, std::vector<uint8> (8, 0x80));
+            const auto wav = createPcmWav (1, 33, 8, std::vector<uint8> (8, 0x80));
             expect (createReader (wav) == nullptr);
         }
 
@@ -2995,7 +2995,7 @@ private:
         using namespace WavFileHelpers;
 
         constexpr int sampleRate = 44100;
-        const auto bytesPerFrame = numChannels * bitsPerSample / 8;
+        const auto bytesPerFrame = numChannels * ((bitsPerSample + 7) / 8);
 
         // The block-align field is 16 bits wide, so this helper can't describe a wider frame
         jassert (bytesPerFrame <= std::numeric_limits<uint16>::max());

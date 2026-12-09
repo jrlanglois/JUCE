@@ -476,6 +476,46 @@ struct FlacAudioFormatTests final : public UnitTest
 
     void runTest() override
     {
+        for (const auto depth : { 12, 20 })
+        {
+            beginTest ("Reading " + String (depth) + "-bit samples preserves their precision");
+            const auto step = 1 << (32 - depth);
+            const int samples[] { std::numeric_limits<int>::min(), -step, 0, step,
+                                  std::numeric_limits<int>::max() - step + 1 };
+            const int* sourceChannels[] { samples, samples };
+            MemoryBlock data;
+
+            {
+                FlacWriter writer (new MemoryOutputStream (data, false), 44100.0, 2, (uint32) depth, 0);
+                expect (writer.ok);
+                ConstChannelsSlice source (Span<const int* const> (sourceChannels, 2), (int64) std::size (samples));
+                expect (writer.writeSampleData (source));
+            }
+
+            const auto reader = rawToUniquePtr (FlacAudioFormat().createReaderFor (new MemoryInputStream (data, false), true));
+            expect (reader != nullptr);
+
+            if (reader == nullptr)
+                continue;
+
+            expectEquals ((int) reader->bitsPerSample, depth);
+            expectEquals (reader->lengthInSamples, (int64) std::size (samples));
+
+            AudioBuffer<int> integers (2, (int) std::size (samples));
+            expect (reader->read (integers.getArrayOfWritePointers(), 2, 0, integers.getNumSamples(), false));
+            AudioBuffer<double> doubles (2, 3);
+            expect (reader->read (doubles.getArrayOfWritePointers(), 2, 1, 3, false));
+
+            for (int channel = 0; channel < 2; ++channel)
+            {
+                for (int frame = 0; frame < integers.getNumSamples(); ++frame)
+                    expectEquals (integers.getSample (channel, frame), samples[frame]);
+
+                for (int frame = 0; frame < doubles.getNumSamples(); ++frame)
+                    expect (exactlyEqual (doubles.getSample (channel, frame), (double) samples[frame + 1] / 2147483648.0));
+            }
+        }
+
         testCase ("Channels that the stream header declares but the frames lack are silent", [&]
         {
             expectChannelsMissingFromFramesAreSilent (0);

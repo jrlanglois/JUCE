@@ -554,6 +554,41 @@ public:
 
     void runTest() override
     {
+        for (const auto format : { PcmFormat::aiff, PcmFormat::aifc, PcmFormat::wav, PcmFormat::extensibleWav })
+        {
+            for (const auto depth : { 1, 7, 8, 9, 12, 16, 17, 20, 24, 25, 31, 32 })
+            {
+                beginTest ("Reading PCM format " + String ((int) format) + " at " + String (depth) + " bits");
+                testPcmBitDepth (format, depth);
+            }
+        }
+
+        for (const auto format : { PcmFormat::aiff, PcmFormat::aifc, PcmFormat::wav, PcmFormat::extensibleWav })
+        {
+            beginTest ("Rejecting unsupported PCM depths in format " + String ((int) format));
+
+            for (const auto depth : { 0, 33, 64 })
+            {
+                const auto block = createPcmFile (format, depth);
+                auto audioFormat = createPcmFormat (format);
+                const auto reader = rawToUniquePtr (audioFormat->createReaderFor (new MemoryInputStream (block, false), true));
+                expect (reader == nullptr);
+            }
+        }
+
+        for (const auto format : { PcmFormat::aifc, PcmFormat::wav, PcmFormat::extensibleWav })
+        {
+            beginTest ("Rejecting unsupported floating-point depths in format " + String ((int) format));
+
+            for (const auto depth : { 12, 20, 24 })
+            {
+                const auto block = createPcmFile (format, depth, true);
+                auto audioFormat = createPcmFormat (format);
+                const auto reader = rawToUniquePtr (audioFormat->createReaderFor (new MemoryInputStream (block, false), true));
+                expect (reader == nullptr);
+            }
+        }
+
         const auto toDouble = [] (int value) { return (double) value / (1.0 + (double) 0x7fffffff); };
         const auto toFloat  = [&] (int value) { return (float) toDouble (value); };
 
@@ -771,6 +806,192 @@ public:
     }
 
 private:
+    enum class PcmFormat { aiff, aifc, wav, extensibleWav };
+
+    static std::unique_ptr<AudioFormat> createPcmFormat (PcmFormat format)
+    {
+        if (format == PcmFormat::aiff || format == PcmFormat::aifc)
+            return std::make_unique<AiffAudioFormat>();
+
+        return std::make_unique<WavAudioFormat>();
+    }
+
+    static int getPcmSample (int depth, int channel, int frame)
+    {
+        const auto step = int64 (1) << (32 - depth);
+        const int samples[] { std::numeric_limits<int>::min(), (int) -step, 0,
+                              (int) (0x80000000LL - step), (int) (0x40000000LL / step * step) };
+        return samples[(frame + channel) % (int) std::size (samples)];
+    }
+
+    static MemoryBlock createPcmFile (PcmFormat format, int depth, bool floatingPoint = false)
+    {
+        const auto isAiff = format == PcmFormat::aiff || format == PcmFormat::aifc;
+        const auto isExtensible = format == PcmFormat::extensibleWav;
+        const auto sampleDepth = jlimit (1, 32, depth);
+        const auto bytesPerSample = (sampleDepth + 7) / 8;
+        constexpr int channels = 2, frames = 5, sampleRate = 44100;
+        MemoryOutputStream data;
+
+        for (int frame = 0; frame < frames; ++frame)
+        {
+            for (int channel = 0; channel < channels; ++channel)
+            {
+                auto value = (uint32) getPcmSample (sampleDepth, channel, frame);
+
+                if (! isAiff && bytesPerSample == 1)
+                    value ^= 0x80000000u;
+
+                value >>= 32 - bytesPerSample * 8;
+
+                for (int byte = 0; byte < bytesPerSample; ++byte)
+                {
+                    const auto shift = 8 * (format == PcmFormat::aiff ? bytesPerSample - byte - 1 : byte);
+                    data.writeByte ((char) (value >> shift));
+                }
+            }
+        }
+
+        MemoryOutputStream body;
+
+        if (isAiff)
+        {
+            body.write (format == PcmFormat::aiff ? "AIFF" : "AIFC", 4);
+            body.write ("COMM", 4);
+            body.writeIntBigEndian (format == PcmFormat::aiff ? 18 : 24);
+            body.writeShortBigEndian (channels);
+            body.writeIntBigEndian (frames);
+            body.writeShortBigEndian ((short) depth);
+            const uint8 rate[] { 0x40, 0x0e, 0xac, 0x44, 0, 0, 0, 0, 0, 0 };
+            body.write (rate, sizeof (rate));
+
+            if (format == PcmFormat::aifc)
+            {
+                body.write (floatingPoint ? "fl32" : "sowt", 4);
+                body.writeShort (0);
+            }
+
+            body.write ("SSND", 4);
+            body.writeIntBigEndian ((int) data.getDataSize() + 8);
+            body.writeInt (0);
+            body.writeInt (0);
+        }
+        else
+        {
+            body.write ("WAVEfmt ", 8);
+            body.writeInt (isExtensible ? 40 : 16);
+            body.writeShort ((short) (isExtensible ? 0xfffe : floatingPoint ? 3 : 1));
+            body.writeShort (channels);
+            body.writeInt (sampleRate);
+            body.writeInt (sampleRate * channels * bytesPerSample);
+            body.writeShort ((short) (channels * bytesPerSample));
+            body.writeShort ((short) (isExtensible && depth > 0 && depth <= 32 ? bytesPerSample * 8 : depth));
+
+            if (isExtensible)
+            {
+                body.writeShort (22);
+                body.writeShort ((short) depth);
+                body.writeInt (3);
+                const uint8 pcmGuid[] { (uint8) (floatingPoint ? 3 : 1), 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71 };
+                body.write (pcmGuid, sizeof (pcmGuid));
+            }
+
+            body.write ("data", 4);
+            body.writeInt ((int) data.getDataSize());
+        }
+
+        body.write (data.getData(), data.getDataSize());
+        MemoryOutputStream out;
+        out.write (isAiff ? "FORM" : "RIFF", 4);
+
+        if (isAiff)
+            out.writeIntBigEndian ((int) body.getDataSize());
+        else
+            out.writeInt ((int) body.getDataSize());
+
+        out.write (body.getData(), body.getDataSize());
+        return out.getMemoryBlock();
+    }
+
+    void testPcmBitDepth (PcmFormat format, int depth)
+    {
+        const auto block = createPcmFile (format, depth);
+        auto audioFormat = createPcmFormat (format);
+        const auto expectedDepth = format == PcmFormat::extensibleWav ? (depth + 7) / 8 * 8 : depth;
+
+        const auto checkReader = [&] (AudioFormatReader& reader)
+        {
+            expectEquals ((int) reader.bitsPerSample, expectedDepth);
+            expectEquals (reader.lengthInSamples, (int64) 5);
+            expectEquals ((int) reader.numChannels, 2);
+
+            AudioBuffer<int> integers (2, 5);
+            expect (reader.read (integers.getArrayOfWritePointers(), 2, 0, 5, false));
+            AudioBuffer<double> doubles (2, 5);
+            expect (reader.read (doubles.getArrayOfWritePointers(), 2, 0, 5, false));
+            AudioBuffer<float> floats (2, 3);
+            expect (reader.read (floats.getArrayOfWritePointers(), 2, 1, 3));
+
+            for (int channel = 0; channel < 2; ++channel)
+            {
+                for (int frame = 0; frame < 5; ++frame)
+                {
+                    const auto expected = getPcmSample (depth, channel, frame);
+                    expectEquals (integers.getSample (channel, frame), expected);
+                    expect (exactlyEqual (doubles.getSample (channel, frame), (double) expected / 2147483648.0));
+
+                    if (frame > 0 && frame < 4)
+                        expect (exactlyEqual (floats.getSample (channel, frame - 1), (float) ((double) expected / 2147483648.0)));
+                }
+            }
+        };
+
+        const auto reader = rawToUniquePtr (audioFormat->createReaderFor (new MemoryInputStream (block, false), true));
+        expect (reader != nullptr);
+
+        if (reader != nullptr)
+            checkReader (*reader);
+
+        TemporaryFile temporary (".pcm");
+        expect (temporary.getFile().replaceWithData (block.getData(), block.getSize()));
+        const auto mapped = rawToUniquePtr (audioFormat->createMemoryMappedReader (temporary.getFile()));
+        expect (mapped != nullptr);
+
+        if (mapped == nullptr)
+            return;
+
+        const auto mappedEntireFile = mapped->mapEntireFile();
+        expect (mappedEntireFile);
+
+        if (! mappedEntireFile)
+            return;
+
+        checkReader (*mapped);
+
+        for (int frame = 0; frame < 5; ++frame)
+        {
+            float samples[2]{};
+            mapped->getSample (frame, samples);
+
+            for (int channel = 0; channel < 2; ++channel)
+                expect (exactlyEqual (samples[channel], (float) ((double) getPcmSample (depth, channel, frame) / 2147483648.0)));
+        }
+
+        Range<float> levels[2];
+        mapped->readMaxLevels (1, 3, levels, 2);
+
+        for (int channel = 0; channel < 2; ++channel)
+        {
+            const auto first = (float) ((double) getPcmSample (depth, channel, 1) / 2147483648.0);
+            Range<float> expected (first, first);
+
+            for (int frame = 2; frame < 4; ++frame)
+                expected = expected.getUnionWith ((float) ((double) getPcmSample (depth, channel, frame) / 2147483648.0));
+
+            expect (levels[channel] == expected);
+        }
+    }
+
     // A reader implementing readSampleData(), whose data is either fixed point,
     // or float values stored in the int vectors
     struct TestReader final : public AudioFormatReader

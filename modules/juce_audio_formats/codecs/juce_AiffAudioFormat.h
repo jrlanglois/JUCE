@@ -39,6 +39,10 @@ namespace juce
 /**
     Reads and Writes AIFF format audio files.
 
+    Integer PCM readers support sample precisions from 1 to 32 bits, left-aligned
+    in whole-byte containers. The reader's bitsPerSample retains the declared
+    precision. Writing is limited to the depths returned by getPossibleBitDepths().
+
     @see AudioFormat
 
     @tags{Audio}

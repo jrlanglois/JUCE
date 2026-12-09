@@ -39,6 +39,11 @@ namespace juce
 /**
     Reads and Writes WAV format audio files.
 
+    Integer PCM readers support sample precisions from 1 to 32 bits, left-aligned
+    in whole-byte containers. For WAVE_FORMAT_EXTENSIBLE, the reader's bitsPerSample
+    reports the container width rather than wValidBitsPerSample. Writing is limited
+    to the depths returned by getPossibleBitDepths().
+
     @see AudioFormat
 
     @tags{Audio}

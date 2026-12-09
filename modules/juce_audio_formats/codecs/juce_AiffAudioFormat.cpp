@@ -463,7 +463,7 @@ public:
                         numChannels = (uint16) input->readShortBigEndian();
                         lengthInSamples = input->readIntBigEndian();
                         bitsPerSample = (uint16) input->readShortBigEndian();
-                        bytesPerFrame = (int) ((numChannels * bitsPerSample) >> 3);
+                        bytesPerFrame = (int) (numChannels * ((bitsPerSample + 7) / 8));
 
                         unsigned char sampleRateBytes[10];
                         input->read (sampleRateBytes, 10);
@@ -661,7 +661,8 @@ public:
     static void copySampleData (unsigned int numBitsPerSample, bool floatingPointData, ChannelsSlice& dest,
                                 const void* sourceData, int numberOfChannels, int numSamples) noexcept
     {
-        switch (numBitsPerSample)
+        // PCM samples are left-aligned in the smallest whole-byte container.
+        switch ((numBitsPerSample + 7) / 8 * 8)
         {
             case 8:     dest.writeInterleavedSamplesFrom<AudioData::Int8,  Endianness> (sourceData, numberOfChannels, numSamples); break;
             case 16:    dest.writeInterleavedSamplesFrom<AudioData::Int16, Endianness> (sourceData, numberOfChannels, numSamples); break;
@@ -675,11 +676,12 @@ public:
 
     bool hasValidFormat() const
     {
-        const auto hasSupportedBitDepth = bitsPerSample == 8 || bitsPerSample == 16
-                                       || bitsPerSample == 24 || bitsPerSample == 32;
+        const auto hasSupportedBitDepth = usesFloatingPointData
+                                            ? bitsPerSample == 32
+                                            : bitsPerSample >= 1 && bitsPerSample <= 32;
 
         return sampleRate > 0 && numChannels > 0 && hasSupportedBitDepth
-            && bytesPerFrame == (int) (numChannels * bitsPerSample / 8);
+            && bytesPerFrame == (int) (numChannels * ((bitsPerSample + 7) / 8));
     }
 
     int bytesPerFrame;
@@ -932,9 +934,9 @@ public:
 
         if (littleEndian)
         {
-            switch (bitsPerSample)
+            switch ((bitsPerSample + 7) / 8 * 8)
             {
-                case 8:     ReadHelper<AudioData::Float32, AudioData::UInt8, AudioData::LittleEndian>::read (dest, 0, 1, source, 1, num); break;
+                case 8:     ReadHelper<AudioData::Float32, AudioData::Int8, AudioData::LittleEndian>::read (dest, 0, 1, source, 1, num); break;
                 case 16:    ReadHelper<AudioData::Float32, AudioData::Int16, AudioData::LittleEndian>::read (dest, 0, 1, source, 1, num); break;
                 case 24:    ReadHelper<AudioData::Float32, AudioData::Int24, AudioData::LittleEndian>::read (dest, 0, 1, source, 1, num); break;
                 case 32:    if (usesFloatingPointData) ReadHelper<AudioData::Float32, AudioData::Float32, AudioData::LittleEndian>::read (dest, 0, 1, source, 1, num);
@@ -945,9 +947,9 @@ public:
         }
         else
         {
-            switch (bitsPerSample)
+            switch ((bitsPerSample + 7) / 8 * 8)
             {
-                case 8:     ReadHelper<AudioData::Float32, AudioData::UInt8, AudioData::BigEndian>::read (dest, 0, 1, source, 1, num); break;
+                case 8:     ReadHelper<AudioData::Float32, AudioData::Int8, AudioData::BigEndian>::read (dest, 0, 1, source, 1, num); break;
                 case 16:    ReadHelper<AudioData::Float32, AudioData::Int16, AudioData::BigEndian>::read (dest, 0, 1, source, 1, num); break;
                 case 24:    ReadHelper<AudioData::Float32, AudioData::Int24, AudioData::BigEndian>::read (dest, 0, 1, source, 1, num); break;
                 case 32:    if (usesFloatingPointData) ReadHelper<AudioData::Float32, AudioData::Float32, AudioData::BigEndian>::read (dest, 0, 1, source, 1, num);
@@ -972,9 +974,9 @@ public:
             return;
         }
 
-        switch (bitsPerSample)
+        switch ((bitsPerSample + 7) / 8 * 8)
         {
-            case 8:     scanMinAndMax<AudioData::UInt8> (startSampleInFile, numSamples, results, numChannelsToRead); break;
+            case 8:     scanMinAndMax<AudioData::Int8> (startSampleInFile, numSamples, results, numChannelsToRead); break;
             case 16:    scanMinAndMax<AudioData::Int16> (startSampleInFile, numSamples, results, numChannelsToRead); break;
             case 24:    scanMinAndMax<AudioData::Int24> (startSampleInFile, numSamples, results, numChannelsToRead); break;
             case 32:    if (usesFloatingPointData) scanMinAndMax<AudioData::Float32> (startSampleInFile, numSamples, results, numChannelsToRead);
